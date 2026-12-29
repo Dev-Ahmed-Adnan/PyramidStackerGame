@@ -35,6 +35,14 @@ public class GameAudio : MonoBehaviour
         game.Dropped -= OnDropped;
     }
 
+    /// <summary>Cheerful sound for buying a skin.</summary>
+    public void PlayReward()
+    {
+        if (capstone == null) return;
+        source.pitch = 1.2f;
+        source.PlayOneShot(capstone);
+    }
+
     private void OnDropped(DropKind kind, Transform block)
     {
         float pitch = 1f;

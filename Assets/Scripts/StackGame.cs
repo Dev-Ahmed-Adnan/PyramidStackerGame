@@ -7,10 +7,13 @@ public enum DropKind { Placed, Cut, Perfect, Capstone, Miss }
 /// <summary>Runs the game: input, building pyramids, slicing, score and restart.</summary>
 public class StackGame : MonoBehaviour
 {
-    public enum GameState { Ready, Playing, Celebrating, GameOver }
+    public enum GameState { Ready, Playing, Celebrating, LifeLost, GameOver }
 
     [Header("Setup")]
     [SerializeField] private GameObject blockPrefab;
+
+    [Header("Lives")]
+    [SerializeField] private int startLives = 3;
 
     [Header("Block")]
     [SerializeField] private float baseSize = 4f;
@@ -23,6 +26,7 @@ public class StackGame : MonoBehaviour
     [SerializeField] private float topBlockSize = 1.2f;
     [SerializeField] private float capstoneHeight = 0.9f;
     [SerializeField] private int capstoneBonus = 5;
+    [SerializeField] private int coinsPerPyramid = 5;
     [SerializeField] private float celebrationTime = 1.8f;
     [SerializeField] private float siteSpacing = 16f;
 
@@ -41,10 +45,7 @@ public class StackGame : MonoBehaviour
     [SerializeField] private float growAmount = 0.3f;
 
     [Header("Colours")]
-    [SerializeField] private Color sand = new Color(0.93f, 0.79f, 0.52f);
-    [SerializeField] private Color terracotta = new Color(0.78f, 0.42f, 0.25f);
     [SerializeField] private Color gold = new Color(1f, 0.78f, 0.15f);
-    [SerializeField] private Color ground = new Color(0.96f, 0.88f, 0.7f);
     [SerializeField] private Color warning = new Color(0.9f, 0.12f, 0.08f);
 
     [Header("Testing (Editor only)")]
@@ -52,19 +53,11 @@ public class StackGame : MonoBehaviour
     [SerializeField] private int testStartPyramid = 1;
 
     private const string BestKey = "BestPyramidScore";
-    private const float RestartDelay = 0.5f;
-    private const float GroundSize = 300f;
+    private const float RestartDelay = 0.8f;
     private const int MaxPerfectPoints = 6;
 
-    // Bottom layer, top layer and ground for later sites. The first site uses the Inspector colours.
-    private static readonly Color[][] LaterSites =
-    {
-        new[] { new Color(0.98f, 0.72f, 0.55f), new Color(0.72f, 0.28f, 0.36f), new Color(0.99f, 0.84f, 0.74f) }, // dawn
-        new[] { new Color(0.86f, 0.66f, 0.36f), new Color(0.50f, 0.30f, 0.18f), new Color(0.84f, 0.70f, 0.48f) }, // storm
-        new[] { new Color(0.62f, 0.84f, 0.80f), new Color(0.12f, 0.45f, 0.52f), new Color(0.88f, 0.90f, 0.78f) }, // oasis
-        new[] { new Color(0.68f, 0.66f, 0.92f), new Color(0.30f, 0.24f, 0.58f), new Color(0.36f, 0.38f, 0.60f) }  // night
-    };
     private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+    private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
 
     // Direction that looks like "right" on screen with our 45 degree camera.
     private static readonly Vector3 ScreenRight = new Vector3(0.7071f, 0f, -0.7071f);
@@ -72,10 +65,20 @@ public class StackGame : MonoBehaviour
     /// <summary>Raised after every drop. Sound, effects and camera shake listen to this.</summary>
     public event Action<DropKind, Transform> Dropped;
 
+    /// <summary>Raised when a new site is ready for its island, props and sky.</summary>
+    public event Action<SiteTheme, Transform> SiteStarted;
+
     public GameState State { get; private set; }
     public int Score { get; private set; }
     public int Best { get; private set; }
     public int Combo { get; private set; }
+    public int Lives { get; private set; }
+    public int MaxLives { get { return startLives; } }
+    public bool GainedLife { get; private set; }   // the last capstone earned a life back
+    public int PyramidCoins { get; private set; }  // earned by the last capstone
+    public int RunCoins { get; private set; }
+    public bool IsPaused { get; private set; }
+    public bool IsNewBest { get; private set; }
     public int PyramidNumber { get; private set; }
     public int Layers { get; private set; }        // layers in this pyramid, without the capstone
     public int LayersPlaced { get; private set; }
@@ -83,11 +86,13 @@ public class StackGame : MonoBehaviour
     public Vector3 Site { get; private set; }      // where this pyramid stands
     public Twist ActiveTwist { get; private set; }
     public int PassesLeft { get; private set; }    // only used by the Hourglass twist
-    public Color Sand { get { return lowColor; } }
+    public Color Sand { get { return theme.LowBlock; } }
     public Color Gold { get { return gold; } }
 
     private Transform pyramid;
-    private Transform groundBlock;
+    private SiteTheme theme;
+    private BlockSkin skin;
+    private int perfectsThisPyramid;
     private Mesh capstoneMesh;
     private MaterialPropertyBlock colorBlock;
 
@@ -102,10 +107,9 @@ public class StackGame : MonoBehaviour
     private int blocksPlaced;      // whole run, drives the speed
     private float stateTime;
 
-    private Color lowColor;
-    private Color highColor;
-    private Color groundColor;
-    private Color shownGroundColor;
+    // What a retry goes back to, so replaying a pyramid cannot farm points.
+    private int scoreAtPyramidStart;
+    private int blocksAtPyramidStart;
 
     private void Awake()
     {
@@ -114,6 +118,11 @@ public class StackGame : MonoBehaviour
         colorBlock = new MaterialPropertyBlock();
         capstoneMesh = CapstoneMesh.Create();
         Best = PlayerPrefs.GetInt(BestKey, 0);
+
+        // Added here so there is nothing to set up in the Inspector.
+        if (GetComponent<SiteScenery>() == null) gameObject.AddComponent<SiteScenery>();
+        if (GetComponent<SkyBackdrop>() == null) gameObject.AddComponent<SkyBackdrop>();
+        if (GetComponent<GoalTracker>() == null) gameObject.AddComponent<GoalTracker>();
     }
 
     private void Start()
@@ -132,24 +141,38 @@ public class StackGame : MonoBehaviour
     private void OnDestroy()
     {
         Destroy(capstoneMesh);
+        Time.timeScale = 1f;
     }
 
     private void Update()
     {
-        float timeInState = Time.time - stateTime;
-        FadeGround();
+        ReadKeyboard();
+        if (IsPaused) return;
 
-        if (State == GameState.Celebrating)
-        {
-            if (timeInState >= celebrationTime) StartNextPyramid();
-            return;
-        }
+        if (State == GameState.Celebrating && Time.time - stateTime >= celebrationTime) StartNextPyramid();
+        else if (State == GameState.Playing && HasTwist(Twist.Hourglass)) CheckHourglass();
+    }
 
-        if (!TapPressed())
+    // Space helps testing in the Editor. Escape is also the Android back button.
+    private void ReadKeyboard()
+    {
+        if (Keyboard.current == null) return;
+
+        if (Keyboard.current.spaceKey.wasPressedThisFrame) Tap();
+
+        if (Keyboard.current.escapeKey.wasPressedThisFrame)
         {
-            if (State == GameState.Playing && HasTwist(Twist.Hourglass)) CheckHourglass();
-            return;
+            if (IsPaused) Resume();
+            else Pause();
         }
+    }
+
+    // ---------- Called by the UI ----------
+
+    /// <summary>The one gameplay input: start, drop, or try again.</summary>
+    public void Tap()
+    {
+        if (IsPaused) return;
 
         if (State == GameState.Ready)
         {
@@ -160,18 +183,47 @@ public class StackGame : MonoBehaviour
             if (currentIsCapstone) DropCapstone();
             else DropBlock();
         }
-        else if (timeInState >= RestartDelay) // Game over. The delay ignores a late tap.
+        else if (Time.time - stateTime >= RestartDelay) // the delay ignores a late tap
         {
-            PrepareRun();
-            BeginRun();
+            if (State == GameState.LifeLost) RetryPyramid();
+            else if (State == GameState.GameOver) Restart();
         }
     }
 
-    private static bool TapPressed()
+    public void Pause()
     {
-        bool pointer = Pointer.current != null && Pointer.current.press.wasPressedThisFrame;
-        bool space = Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame;
-        return pointer || space;
+        if (State != GameState.Ready && State != GameState.GameOver) SetPaused(true);
+    }
+
+    public void Resume()
+    {
+        SetPaused(false);
+    }
+
+    public void Restart()
+    {
+        SetPaused(false);
+        PrepareRun();
+        BeginRun();
+    }
+
+    public void GoToMenu()
+    {
+        SetPaused(false);
+        PrepareRun();
+        SetState(GameState.Ready);
+    }
+
+    private void SetPaused(bool paused)
+    {
+        IsPaused = paused;
+        Time.timeScale = paused ? 0f : 1f;
+    }
+
+    // Pause by itself when a call comes in or the player switches apps.
+    private void OnApplicationPause(bool inBackground)
+    {
+        if (inBackground) Pause();
     }
 
     private void SetState(GameState next)
@@ -189,9 +241,13 @@ public class StackGame : MonoBehaviour
         Score = 0;
         Combo = 0;
         blocksPlaced = 0;
+        Lives = startLives;
+        RunCoins = 0;
+        skin = PlayerProgress.SelectedSkin;
+        IsNewBest = false;
         PyramidNumber = Application.isEditor ? Mathf.Max(1, testStartPyramid) : 1;
         ActiveTwist = Twist.None;
-        BuildBase();
+        PreparePyramid();
     }
 
     private void BeginRun()
@@ -205,15 +261,35 @@ public class StackGame : MonoBehaviour
         Destroy(pyramid.gameObject, 2f); // stays visible while the camera moves away
         Site += ScreenRight * siteSpacing;
         PyramidNumber++;
+        PreparePyramid();
+        BeginRun();
+    }
+
+    // Same pyramid, same twist, same starting score.
+    private void RetryPyramid()
+    {
+        Destroy(pyramid.gameObject);
+        Score = scoreAtPyramidStart;
+        blocksPlaced = blocksAtPyramidStart;
         BuildBase();
         BeginRun();
+    }
+
+    private void PreparePyramid()
+    {
+        scoreAtPyramidStart = Score;
+        blocksAtPyramidStart = blocksPlaced;
+        ActiveTwist = SiteTwists.ForPyramid(PyramidNumber, ActiveTwist, UnityEngine.Random.Range(0, 1000));
+        BuildBase();
     }
 
     private void BuildBase()
     {
         pyramid = new GameObject("Pyramid " + PyramidNumber).transform;
-        ActiveTwist = SiteTwists.ForPyramid(PyramidNumber, ActiveTwist, UnityEngine.Random.Range(0, 1000));
-        ChooseColors();
+        GainedLife = false;
+        PyramidCoins = 0;
+        perfectsThisPyramid = 0;
+        theme = SiteThemes.For(PyramidNumber);
         Layers = Mathf.Min(firstPyramidLayers + (PyramidNumber - 1) * extraLayersPerPyramid, maxLayers);
         LayersPlaced = 0;
         moveOnX = true;
@@ -221,35 +297,8 @@ public class StackGame : MonoBehaviour
         topCenter = Site;
         TopY = topCenter.y;
 
-        CreateBlock("Base", topCenter, ToScale(topSize), lowColor);
-        PlaceGround();
-    }
-
-    private void PlaceGround()
-    {
-        if (groundBlock == null)
-        {
-            groundBlock = CreateBlock("Ground", Site, Vector3.one, groundColor).transform;
-            shownGroundColor = groundColor;
-            groundBlock.SetParent(null);
-            groundBlock.localScale = new Vector3(GroundSize, 1f, GroundSize);
-        }
-
-        groundBlock.position = Site + Vector3.down * (blockHeight / 2f + 0.5f);
-    }
-
-    private void ChooseColors()
-    {
-        int site = (PyramidNumber - 1) % (LaterSites.Length + 1);
-        lowColor = site == 0 ? sand : LaterSites[site - 1][0];
-        highColor = site == 0 ? terracotta : LaterSites[site - 1][1];
-        groundColor = site == 0 ? ground : LaterSites[site - 1][2];
-    }
-
-    private void FadeGround()
-    {
-        shownGroundColor = Color.Lerp(shownGroundColor, groundColor, 5f * Time.deltaTime);
-        Paint(groundBlock.gameObject, shownGroundColor);
+        CreateBlock("Base", topCenter, ToScale(topSize), skin.ColorFor(0, 0f, theme));
+        if (SiteStarted != null) SiteStarted(theme, pyramid);
     }
 
     // ---------- Twists ----------
@@ -304,7 +353,7 @@ public class StackGame : MonoBehaviour
             currentSize.x = SliceMath.NextLayerSize(topSize.x, topBlockSize, layersLeft);
             currentSize.y = SliceMath.NextLayerSize(topSize.y, topBlockSize, layersLeft);
             center.y += blockHeight;
-            currentColor = Color.Lerp(lowColor, highColor, (LayersPlaced + 1f) / Layers);
+            currentColor = skin.ColorFor(LayersPlaced + 1, (LayersPlaced + 1f) / Layers, theme);
             block = CreateBlock("Layer " + (LayersPlaced + 1), center, ToScale(currentSize), currentColor);
         }
 
@@ -334,9 +383,22 @@ public class StackGame : MonoBehaviour
         return chip;
     }
 
+    /// <summary>Scenery piece that shares the block material. Its collider starts switched off.</summary>
+    public GameObject CreateProp(Mesh mesh, Vector3 position, Quaternion rotation, Vector3 scale, Color color, Transform parent)
+    {
+        GameObject prop = Instantiate(blockPrefab, position, rotation, parent);
+        prop.name = mesh.name;
+        prop.transform.localScale = scale;
+        prop.GetComponent<MeshFilter>().sharedMesh = mesh;
+        prop.GetComponent<Collider>().enabled = false;
+        Paint(prop, color);
+        return prop;
+    }
+
     private void Paint(GameObject block, Color color)
     {
         colorBlock.SetColor(BaseColorId, color);
+        colorBlock.SetFloat(SmoothnessId, 0.05f); // matte, like painted stone
         block.GetComponent<Renderer>().SetPropertyBlock(colorBlock);
     }
 
@@ -368,6 +430,7 @@ public class StackGame : MonoBehaviour
         if (cut.Perfect)
         {
             kind = DropKind.Perfect;
+            perfectsThisPyramid++;
             Combo++;
             if (Combo % perfectsToGrow == 0) newSize = Grow(newSize);
         }
@@ -417,6 +480,8 @@ public class StackGame : MonoBehaviour
         {
             Combo++;
             block.position = new Vector3(topCenter.x, block.position.y, topCenter.z);
+            GainedLife = Lives < startLives;
+            if (GainedLife) Lives++;
         }
         else
         {
@@ -428,16 +493,49 @@ public class StackGame : MonoBehaviour
         blocksPlaced++;
         Score += capstoneBonus * PyramidNumber * (perfect ? 2 : 1);
         SaveBest();
+        PayCoins(perfect);
         SetState(GameState.Celebrating);
         RaiseDropped(DropKind.Capstone, block);
+    }
+
+    // Coins are paid only for finished pyramids, so failing on purpose earns nothing.
+    private void PayCoins(bool perfectCapstone)
+    {
+        PyramidCoins = coinsPerPyramid + perfectsThisPyramid + (perfectCapstone ? coinsPerPyramid : 0);
+        RunCoins += PyramidCoins;
+        PlayerProgress.AddCoins(PyramidCoins);
+    }
+
+    // Right-click the StackGame component title in the Inspector to use these while testing.
+    [ContextMenu("Test: add 500 coins")]
+    private void AddTestCoins()
+    {
+        PlayerProgress.AddCoins(500);
+    }
+
+    [ContextMenu("Test: erase all progress")]
+    private void EraseProgress()
+    {
+        PlayerPrefs.DeleteAll();
+        PlayerPrefs.Save();
     }
 
     private void Miss(Transform block)
     {
         Combo = 0;
         MakeFall(block.gameObject);
-        SaveBest();
-        SetState(GameState.GameOver);
+        Lives--;
+
+        if (Lives > 0)
+        {
+            SetState(GameState.LifeLost);
+        }
+        else
+        {
+            SaveBest();
+            SetState(GameState.GameOver);
+        }
+
         RaiseDropped(DropKind.Miss, block);
     }
 
@@ -471,6 +569,7 @@ public class StackGame : MonoBehaviour
         if (Score <= Best) return;
         if (Application.isEditor && testStartPyramid > 1) return; // test runs do not count
         Best = Score;
+        IsNewBest = true;
         PlayerPrefs.SetInt(BestKey, Best);
         PlayerPrefs.Save();
     }

@@ -11,14 +11,19 @@ public enum Twist
     Mirage = 8          // the block vanishes for part of its path
 }
 
-/// <summary>Decides which twists each pyramid uses: one new twist at a time, then mixes.</summary>
+/// <summary>
+/// Decides which twists each pyramid uses: one new twist at a time, then pairs,
+/// then the full Curse on every odd pyramid with an easier pair in between.
+/// </summary>
 public static class SiteTwists
 {
-    private const Twist All = Twist.ShiftingSands | Twist.Khamaseen | Twist.Hourglass | Twist.Mirage;
+    // The hardest mix. Mirage stays out: playtests found it unfair with two other twists.
+    private const Twist Curse = Twist.ShiftingSands | Twist.Khamaseen | Twist.Hourglass;
 
     private static readonly Twist[] Introductions =
     {
-        Twist.None, Twist.ShiftingSands, Twist.Khamaseen, Twist.Hourglass, Twist.Mirage
+        Twist.None, Twist.ShiftingSands, Twist.Khamaseen, Twist.Hourglass, Twist.Mirage,
+        Twist.Khamaseen | Twist.Hourglass // the two favourites together
     };
 
     // Khamaseen with Mirage is left out here because it is too hard as a pair.
@@ -31,10 +36,13 @@ public static class SiteTwists
         Twist.Hourglass | Twist.Mirage
     };
 
-    private static readonly Twist[] Triples =
+    // Used between Curses. Hourglass with Mirage is too hard with only two passes.
+    private static readonly Twist[] LatePairs =
     {
-        Twist.ShiftingSands | Twist.Khamaseen | Twist.Hourglass,
-        Twist.ShiftingSands | Twist.Hourglass | Twist.Mirage
+        Twist.ShiftingSands | Twist.Khamaseen,
+        Twist.ShiftingSands | Twist.Hourglass,
+        Twist.ShiftingSands | Twist.Mirage,
+        Twist.Khamaseen | Twist.Hourglass
     };
 
     /// <param name="roll">Any random whole number, zero or above.</param>
@@ -42,8 +50,8 @@ public static class SiteTwists
     {
         if (number <= Introductions.Length) return Introductions[number - 1];
         if (number <= 8) return Pick(Pairs, previous, roll);
-        if (number <= 11) return Pick(Triples, previous, roll);
-        return All;
+        if (number % 2 == 1) return Curse;
+        return Pick(LatePairs, previous, roll);
     }
 
     // Never repeats the previous mix.
@@ -57,7 +65,7 @@ public static class SiteTwists
     public static string Title(Twist twist)
     {
         if (twist == Twist.None) return "";
-        if (twist == All) return "Curse of the Pharaohs";
+        if (twist == Curse) return "Curse of the Pharaohs";
 
         string title = "";
         title = Append(title, twist, Twist.ShiftingSands, "Shifting Sands");
@@ -76,6 +84,7 @@ public static class SiteTwists
             case Twist.Khamaseen: return "The wind changes the speed";
             case Twist.Hourglass: return "Drop before it turns red";
             case Twist.Mirage: return "Trust your timing";
+            case Curse: return "Everything at once. Good luck!";
             default: return "Stay sharp!";
         }
     }

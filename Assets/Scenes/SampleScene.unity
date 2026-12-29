@@ -439,6 +439,9 @@ MonoBehaviour:
   blendDistance: 0
   weight: 1
   sharedProfile: {fileID: 11400000, guid: 10fc4df2da32a41aaa32d77bc913491c, type: 2}
+  m_SceneObjectReference:
+    m_OverrideState: 0
+    m_Value: {fileID: 0}
 --- !u!4 &832575519
 Transform:
   m_ObjectHideFlags: 0
@@ -464,10 +467,11 @@ GameObject:
   m_Component:
   - component: {fileID: 1423541210}
   - component: {fileID: 1423541209}
-  - component: {fileID: 1423541208}
   - component: {fileID: 1423541213}
   - component: {fileID: 1423541212}
   - component: {fileID: 1423541211}
+  - component: {fileID: 1423541215}
+  - component: {fileID: 1423541214}
   m_Layer: 0
   m_Name: Game
   m_TagString: Untagged
@@ -475,19 +479,6 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &1423541208
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1423541207}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: d4852404b501e455c844a16e349707f9, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::PrototypeHud
-  game: {fileID: 1423541209}
 --- !u!114 &1423541209
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -501,6 +492,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::StackGame
   blockPrefab: {fileID: 832131162381721326, guid: 2bba97dfad33447639b63f7c3b80c2f4, type: 3}
+  startLives: 3
   baseSize: 4
   blockHeight: 0.6
   firstPyramidLayers: 8
@@ -509,6 +501,7 @@ MonoBehaviour:
   topBlockSize: 1.2
   capstoneHeight: 0.9
   capstoneBonus: 5
+  coinsPerPyramid: 5
   celebrationTime: 1.8
   siteSpacing: 16
   startSpeed: 4
@@ -521,10 +514,7 @@ MonoBehaviour:
   perfectTolerance: 0.12
   perfectsToGrow: 3
   growAmount: 0.3
-  sand: {r: 0.93, g: 0.79, b: 0.52, a: 1}
-  terracotta: {r: 0.78, g: 0.42, b: 0.25, a: 1}
   gold: {r: 1, g: 0.78, b: 0.15, a: 1}
-  ground: {r: 0.96, g: 0.88, b: 0.7, a: 1}
   warning: {r: 0.9, g: 0.12, b: 0.08, a: 1}
   testStartPyramid: 1
 --- !u!4 &1423541210
@@ -672,6 +662,32 @@ MonoBehaviour:
   perfectChips: 12
   capstoneChips: 40
   windChipsPerSecond: 14
+--- !u!114 &1423541214
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1423541207}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2d2176af04ca4514afd79c9e756c15e, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::GameUI
+  font: {fileID: 0}
+  gameOverDelay: 0.7
+--- !u!114 &1423541215
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1423541207}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 10acf3323ec8a41b486cc4a0f971ac67, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Haptics
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

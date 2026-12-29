@@ -59,11 +59,16 @@ public class CameraFollow : MonoBehaviour
         float targetSize = Mathf.Max(minSize, halfWidth / cam.aspect);
         float focusHeight = game.TopY;
 
-        bool showAll = game.State == StackGame.GameState.Celebrating || game.State == StackGame.GameState.GameOver;
+        bool showAll = game.State == StackGame.GameState.Celebrating
+            || game.State == StackGame.GameState.LifeLost
+            || game.State == StackGame.GameState.GameOver;
         if (showAll)
         {
             focusHeight = game.TopY / 2f;
             targetSize = Mathf.Max(targetSize, game.TopY / 2f + 5f);
+
+            // Aim lower after a loss, so the pyramid sits above the game over card.
+            if (game.State == StackGame.GameState.GameOver) focusHeight -= targetSize * 0.35f;
         }
 
         if (size <= 0f) size = targetSize; // first frame: no zoom-in
