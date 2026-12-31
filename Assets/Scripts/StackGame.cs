@@ -7,7 +7,7 @@ public enum DropKind { Placed, Cut, Perfect, Capstone, Miss }
 /// <summary>Runs the game: input, building pyramids, slicing, score and restart.</summary>
 public class StackGame : MonoBehaviour
 {
-    public enum GameState { Ready, Playing, Celebrating, LifeLost, GameOver }
+    public enum GameState { Ready, WaitingForTap, Playing, Celebrating, LifeLost, GameOver }
 
     [Header("Setup")]
     [SerializeField] private GameObject blockPrefab;
@@ -54,6 +54,7 @@ public class StackGame : MonoBehaviour
 
     private const string BestKey = "BestPyramidScore";
     private const float RestartDelay = 0.8f;
+    private const float ResumeDelay = 0.3f;   // ignores the touch that closed an ad
     private const int MaxPerfectPoints = 6;
 
     private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
@@ -77,6 +78,7 @@ public class StackGame : MonoBehaviour
     public bool GainedLife { get; private set; }   // the last capstone earned a life back
     public int PyramidCoins { get; private set; }  // earned by the last capstone
     public int RunCoins { get; private set; }
+    public bool CanContinue { get { return State == GameState.GameOver && !continueUsed; } }
     public bool IsPaused { get; private set; }
     public bool IsNewBest { get; private set; }
     public int PyramidNumber { get; private set; }
@@ -106,6 +108,7 @@ public class StackGame : MonoBehaviour
     private Vector2 topSize;
     private int blocksPlaced;      // whole run, drives the speed
     private float stateTime;
+    private bool continueUsed;     // one extra life from an ad per run
 
     // What a retry goes back to, so replaying a pyramid cannot farm points.
     private int scoreAtPyramidStart;
@@ -123,6 +126,7 @@ public class StackGame : MonoBehaviour
         if (GetComponent<SiteScenery>() == null) gameObject.AddComponent<SiteScenery>();
         if (GetComponent<SkyBackdrop>() == null) gameObject.AddComponent<SkyBackdrop>();
         if (GetComponent<GoalTracker>() == null) gameObject.AddComponent<GoalTracker>();
+        if (GetComponent<AdService>() == null) gameObject.AddComponent<AdService>();
     }
 
     private void Start()
@@ -178,6 +182,10 @@ public class StackGame : MonoBehaviour
         {
             BeginRun();
         }
+        else if (State == GameState.WaitingForTap)
+        {
+            if (Time.time - stateTime >= ResumeDelay) BeginRun();
+        }
         else if (State == GameState.Playing)
         {
             if (currentIsCapstone) DropCapstone();
@@ -205,6 +213,24 @@ public class StackGame : MonoBehaviour
         SetPaused(false);
         PrepareRun();
         BeginRun();
+    }
+
+    /// <summary>One more life for the same pyramid, after a rewarded ad.</summary>
+    public void ContinueRun()
+    {
+        if (!CanContinue) return;
+        continueUsed = true;
+        Lives = 1;
+        ResetPyramid();
+        SetState(GameState.WaitingForTap);
+    }
+
+    /// <summary>New run that waits for a tap, because the player is coming back from an ad.</summary>
+    public void RestartAndWait()
+    {
+        SetPaused(false);
+        PrepareRun();
+        SetState(GameState.WaitingForTap);
     }
 
     public void GoToMenu()
@@ -243,6 +269,7 @@ public class StackGame : MonoBehaviour
         blocksPlaced = 0;
         Lives = startLives;
         RunCoins = 0;
+        continueUsed = false;
         skin = PlayerProgress.SelectedSkin;
         IsNewBest = false;
         PyramidNumber = Application.isEditor ? Mathf.Max(1, testStartPyramid) : 1;
@@ -268,11 +295,16 @@ public class StackGame : MonoBehaviour
     // Same pyramid, same twist, same starting score.
     private void RetryPyramid()
     {
+        ResetPyramid();
+        BeginRun();
+    }
+
+    private void ResetPyramid()
+    {
         Destroy(pyramid.gameObject);
         Score = scoreAtPyramidStart;
         blocksPlaced = blocksAtPyramidStart;
         BuildBase();
-        BeginRun();
     }
 
     private void PreparePyramid()

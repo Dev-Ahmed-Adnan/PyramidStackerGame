@@ -24,12 +24,16 @@ public class GameUI : MonoBehaviour
     private RectTransform safeArea;
     private Rect shownSafeArea;
 
-    private GameObject menu, hud, pause, gameOver, message;
+    private GameObject menu, hud, pause, gameOver, message, continuePrompt;
     private Text menuBest, tapToStart, menuCoins, goalTitle, goalText;
     private RectTransform goalProgress;
     private SkinShop shop;
     private GoalTracker goals;
     private GameAudio sounds;
+    private AdService ads;
+    private RectTransform gameOverCard;
+    private GameObject continueButton, privacyButton;
+    private bool gameOverShown, offerContinue;
     private Text score, pyramid, twist, messageText;
     private RectTransform progress;
     private Image[] hearts;
@@ -48,9 +52,10 @@ public class GameUI : MonoBehaviour
 
     private void Start()
     {
-        // Found here, not in Awake, because StackGame adds the tracker in its own Awake.
+        // Found here, not in Awake, because StackGame adds some of these in its own Awake.
         goals = GetComponent<GoalTracker>();
         sounds = GetComponent<GameAudio>();
+        ads = GetComponent<AdService>();
 
         CreateEventSystem();
         Transform canvas = CreateCanvas();
@@ -72,7 +77,9 @@ public class GameUI : MonoBehaviour
     private void Update()
     {
         if (Screen.safeArea != shownSafeArea) FitSafeArea();
-        if (menu.activeSelf) tapToStart.transform.localScale = Vector3.one * (1f + 0.05f * Mathf.Sin(Time.unscaledTime * 4f));
+        Vector3 pulse = Vector3.one * (1f + 0.05f * Mathf.Sin(Time.unscaledTime * 4f));
+        if (menu.activeSelf) tapToStart.transform.localScale = pulse;
+        if (continuePrompt.activeSelf) continuePrompt.transform.localScale = pulse;
         // Back button closes the shop.
         if (shop.IsOpen && Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame) CloseShop();
         Refresh();
@@ -91,6 +98,40 @@ public class GameUI : MonoBehaviour
         shownKey = "";
     }
 
+    // ---------- Leaving the game over screen ----------
+
+    // Buttons only: a stray tap must not throw away the extra life offer.
+    private void OnTap()
+    {
+        if (game.State != StackGame.GameState.GameOver) game.Tap();
+    }
+
+    private void PlayAgain()
+    {
+        if (ads.IsShowing) return;
+        ads.RunFinished(adShown =>
+        {
+            if (adShown) game.RestartAndWait();
+            else game.Restart();
+        });
+    }
+
+    private void LeaveToMenu()
+    {
+        if (!ads.IsShowing) ads.RunFinished(adShown => game.GoToMenu());
+    }
+
+    private void WatchAdForLife()
+    {
+        if (ads.IsShowing) return;
+        ads.ShowRewarded(earned =>
+        {
+            offerContinue = false;
+            shownKey = "";
+            if (earned) game.ContinueRun();
+        });
+    }
+
     // ---------- Showing the right screen ----------
 
     private void Refresh()
@@ -98,9 +139,13 @@ public class GameUI : MonoBehaviour
         if (game.State != StackGame.GameState.GameOver) gameOverTime = Time.unscaledTime;
         bool showGameOver = game.State == StackGame.GameState.GameOver && Time.unscaledTime - gameOverTime >= gameOverDelay;
 
+        // Decided once per game over, so buttons never move under the player's finger.
+        if (showGameOver && !gameOverShown) offerContinue = game.CanContinue && ads.RewardedReady;
+        gameOverShown = showGameOver;
+
         // Only rebuild the texts when something visible has changed.
         string key = (int)game.State + "|" + game.IsPaused + "|" + showGameOver + "|" + game.Score + "|"
-            + game.PyramidNumber + "|" + game.LayersPlaced + "|" + game.Combo + "|" + game.PassesLeft + "|" + game.Lives + "|" + goals.ShowNotice;
+            + game.PyramidNumber + "|" + game.LayersPlaced + "|" + game.Combo + "|" + game.PassesLeft + "|" + game.Lives + "|" + goals.ShowNotice + "|" + offerContinue + "|" + ads.NeedsPrivacyButton;
         if (key == shownKey) return;
         shownKey = key;
 
@@ -108,6 +153,9 @@ public class GameUI : MonoBehaviour
         menu.SetActive(ready && !shop.IsOpen);
         hud.SetActive(!ready && !showGameOver);
         gameOver.SetActive(showGameOver);
+        continueButton.SetActive(offerContinue);
+        gameOverCard.sizeDelta = new Vector2(860f, offerContinue ? 890f : 740f);
+        privacyButton.SetActive(ads.NeedsPrivacyButton);
         pause.SetActive(game.IsPaused);
 
         menuBest.text = game.Best > 0 ? "Best  " + game.Best : "Build your first pyramid";
@@ -122,10 +170,11 @@ public class GameUI : MonoBehaviour
 
         string text = MessageFor();
         message.SetActive(text.Length > 0);
+        continuePrompt.SetActive(game.State == StackGame.GameState.WaitingForTap);
         messageText.text = text;
 
         finalScore.text = game.Score.ToString();
-        finalBest.text = game.IsNewBest ? "New best!" : "Best  " + game.Best;
+        finalBest.text = game.IsNewBest && game.Score >= game.Best ? "New best!" : "Best  " + game.Best;
         int finished = game.PyramidNumber - 1;
         finalPyramids.text = finished + (finished == 1 ? " pyramid, " : " pyramids, ") + "+" + game.RunCoins + " coins";
     }
@@ -143,6 +192,7 @@ public class GameUI : MonoBehaviour
 
     private string MessageFor()
     {
+        if (game.State == StackGame.GameState.WaitingForTap) return ""; // the big prompt is showing instead
         if (goals.ShowNotice) return "Daily goal done! +" + DailyGoal.Reward + " coins";
         if (game.State == StackGame.GameState.Celebrating) return (game.GainedLife ? "+1 life and " : "Complete! ") + "+" + game.PyramidCoins + " coins";
         if (game.State == StackGame.GameState.LifeLost) return "Missed! Tap to try again";
@@ -187,6 +237,11 @@ public class GameUI : MonoBehaviour
         messageText = kit.Label(bubble, "Text", UiKit.Middle, Vector2.zero, new Vector2(780f, 100f), 46, UiKit.Gold);
         message = bubble.gameObject;
 
+        RectTransform prompt = kit.Box(root, "Tap To Continue", UiKit.Bottom, new Vector2(0f, 330f), new Vector2(720f, 130f));
+        kit.Panel(prompt, UiKit.Gold, false);
+        kit.Label(prompt, "Text", UiKit.Middle, Vector2.zero, new Vector2(700f, 130f), 60, UiKit.Card).text = "Tap to continue";
+        continuePrompt = prompt.gameObject;
+
         return root.gameObject;
     }
 
@@ -216,6 +271,8 @@ public class GameUI : MonoBehaviour
         Text sound = SoundButton(root, -320f, 110f, 300f);
         Text vibration = VibrationButton(root, 0f, 110f, 300f);
         kit.Button(root, "Skins", UiKit.Bottom, new Vector2(320f, 110f), new Vector2(300f, 105f), UiKit.Gold, UiKit.Card, OpenShop);
+        privacyButton = kit.Button(root, "Privacy choices", UiKit.Bottom, new Vector2(0f, 20f), new Vector2(420f, 72f), UiKit.Dark, UiKit.Cream, ads.ShowPrivacyChoices)
+            .transform.parent.gameObject;
         soundLabels = new[] { sound, null };
         vibrationLabels = new[] { vibration, null };
         return root.gameObject;
@@ -227,14 +284,17 @@ public class GameUI : MonoBehaviour
 
         // Low on the screen, so the unfinished pyramid stays visible above it.
         RectTransform card = kit.Box(root, "Card", UiKit.Bottom, new Vector2(0f, 70f), new Vector2(860f, 740f));
+        gameOverCard = card;
         kit.Panel(card, UiKit.Card, true);
         kit.Label(card, "Title", UiKit.Top, new Vector2(0f, -40f), new Vector2(800f, 70f), 54, UiKit.Cream).text = "Game over";
         finalScore = kit.Label(card, "Score", UiKit.Top, new Vector2(0f, -115f), new Vector2(800f, 170f), 150, UiKit.Gold);
         finalBest = kit.Label(card, "Best", UiKit.Top, new Vector2(0f, -295f), new Vector2(800f, 60f), 48, UiKit.Cream);
         finalPyramids = kit.Label(card, "Pyramids", UiKit.Top, new Vector2(0f, -360f), new Vector2(800f, 50f), 38, UiKit.Cream);
 
-        kit.Button(card, "Play again", UiKit.Bottom, new Vector2(0f, 170f), new Vector2(700f, 130f), UiKit.Gold, UiKit.Card, game.Restart);
-        kit.Button(card, "Main menu", UiKit.Bottom, new Vector2(0f, 40f), new Vector2(700f, 105f), UiKit.Muted, UiKit.Cream, game.GoToMenu);
+        continueButton = kit.Button(card, "Watch ad for 1 more life", UiKit.Bottom, new Vector2(0f, 320f), new Vector2(700f, 130f), UiKit.Green, UiKit.Cream, WatchAdForLife)
+            .transform.parent.gameObject;
+        kit.Button(card, "Play again", UiKit.Bottom, new Vector2(0f, 170f), new Vector2(700f, 130f), UiKit.Gold, UiKit.Card, PlayAgain);
+        kit.Button(card, "Main menu", UiKit.Bottom, new Vector2(0f, 40f), new Vector2(700f, 105f), UiKit.Muted, UiKit.Cream, LeaveToMenu);
         return root.gameObject;
     }
 
@@ -313,7 +373,7 @@ public class GameUI : MonoBehaviour
     {
         RectTransform area = kit.Fill(canvas, "Tap Area");
         area.gameObject.AddComponent<Image>().color = Color.clear;
-        area.gameObject.AddComponent<TapArea>().Tapped += game.Tap;
+        area.gameObject.AddComponent<TapArea>().Tapped += OnTap;
     }
 
     // Keeps everything away from the camera cutout and rounded corners.

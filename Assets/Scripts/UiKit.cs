@@ -14,6 +14,7 @@ public class UiKit
     public static readonly Color Cream = new Color(1f, 0.96f, 0.88f, 1f);
     public static readonly Color Gold = new Color(1f, 0.78f, 0.25f, 1f);
     public static readonly Color Red = new Color(0.94f, 0.30f, 0.30f, 1f);
+    public static readonly Color Green = new Color(0.20f, 0.58f, 0.40f, 1f);
     public static readonly Color Muted = new Color(0.45f, 0.33f, 0.25f, 1f);
 
     public static readonly Vector2 Top = new Vector2(0.5f, 1f);
